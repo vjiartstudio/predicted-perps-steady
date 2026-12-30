@@ -34,8 +34,11 @@
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
+  MAX_DAILY_LOSS_FRAC,
   UNIVERSE,
   buysAllowed,
+  dailyDrawdownFrac,
+  dailyLossTripped,
   floorQty,
   planOrder,
   targetFraction,
@@ -186,6 +189,26 @@ async function cycle(state) {
   const stamp = new Date().toISOString();
   console.log(`[${stamp}] equity $${equity.toFixed(2)}${state.dryRun ? ' (dry run)' : ''}`);
 
+  // Max daily loss circuit breaker (see risk.mjs): remember equity at the
+  // first cycle of each UTC day — the race scores UTC day splits — and if
+  // equity later falls MAX_DAILY_LOSS_FRAC below it, force every target to
+  // flat for the rest of the day. A restart mid-day re-seeds day-start
+  // from current equity, which can only make the guard less strict for
+  // that partial day, never force a spurious flatten.
+  const utcDay = stamp.slice(0, 10);
+  if (state.dayKey !== utcDay) {
+    state.dayKey = utcDay;
+    state.dayStartEquity = equity;
+  }
+  const lossTripped = dailyLossTripped(state.dayStartEquity, equity);
+  if (lossTripped) {
+    console.log(
+      `[${stamp}] daily loss guard tripped: drawdown ` +
+        `${(dailyDrawdownFrac(state.dayStartEquity, equity) * 100).toFixed(2)}% ` +
+        `(limit -${(MAX_DAILY_LOSS_FRAC * 100).toFixed(0)}%), flattening, buys paused today`,
+    );
+  }
+
   // First pass: trend + current value per symbol, so the gross-exposure
   // guard sees the whole book before any buy is allowed.
   const rows = [];
@@ -199,10 +222,12 @@ async function cycle(state) {
     }
     const pos = positions.get(entry.symbol) ?? { qty: 0, qtyText: '0' };
     const currentValue = pos.qty * trend.referencePrice;
-    const frac = targetFraction(entry.cap, trend);
+    // Daily-loss trip overrides the trend read: target flat everywhere so
+    // planOrder emits full-size flatten sells, exempt from band/tranche.
+    const frac = lossTripped ? 0 : targetFraction(entry.cap, trend);
     rows.push({ entry, trend, pos, currentValue, targetNotional: equity * frac, frac });
   }
-  const canBuy = buysAllowed(rows.map((r) => r.currentValue), equity);
+  const canBuy = !lossTripped && buysAllowed(rows.map((r) => r.currentValue), equity);
   if (!canBuy) console.log(`[${stamp}] gross guard tripped: buys paused, sells still allowed`);
 
   for (const row of rows) {

@@ -7,12 +7,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  MAX_DAILY_LOSS_FRAC,
   MAX_GROSS_FRAC,
   MAX_ORDER_FRAC,
   MAX_STEP_FRAC,
   REBALANCE_BAND_FRAC,
   UNIVERSE,
   buysAllowed,
+  dailyDrawdownFrac,
+  dailyLossTripped,
   ema,
   floorQty,
   grossFrac,
@@ -118,6 +121,29 @@ test('gross guard pauses buys only when the book is over the ceiling', () => {
   assert.equal(buysAllowed([20_000], EQUITY), false);
   assert.equal(buysAllowed([], EQUITY), true);
   assert.equal(grossFrac([1000], 0), Infinity);
+});
+
+test('daily loss guard trips only at the max daily loss', () => {
+  assert.ok(MAX_DAILY_LOSS_FRAC > 0 && MAX_DAILY_LOSS_FRAC <= 0.05);
+  assert.equal(dailyLossTripped(EQUITY, EQUITY), false);
+  assert.equal(dailyLossTripped(EQUITY, EQUITY * 1.01), false, 'up day never trips');
+  assert.equal(
+    dailyLossTripped(EQUITY, EQUITY * (1 - MAX_DAILY_LOSS_FRAC) + 1),
+    false,
+    'just above the limit holds',
+  );
+  assert.equal(
+    dailyLossTripped(EQUITY, EQUITY * (1 - MAX_DAILY_LOSS_FRAC)),
+    true,
+    'at the limit flattens',
+  );
+  assert.equal(dailyLossTripped(EQUITY, EQUITY * 0.9), true);
+  // Unreadable inputs hold, never force a flatten on a guess.
+  assert.equal(dailyLossTripped(0, EQUITY), false);
+  assert.equal(dailyLossTripped(EQUITY, 0), false);
+  assert.equal(dailyLossTripped(undefined, undefined), false);
+  assert.ok(Math.abs(dailyDrawdownFrac(EQUITY, EQUITY * 0.98) + 0.02) < 1e-9);
+  assert.equal(dailyDrawdownFrac(0, EQUITY), 0);
 });
 
 test('bind nonce matches the mf1 format and is deterministic', () => {

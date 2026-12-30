@@ -173,3 +173,34 @@ export function grossFrac(positions, equity) {
 export function buysAllowed(positions, equity) {
   return grossFrac(positions, equity) <= MAX_GROSS_FRAC + 0.02;
 }
+
+/**
+ * Max daily loss guard, as a fraction of day-start equity. The race is
+ * scored over UTC calendar-day splits at gamma = 10, so one bad day's
+ * variance is the dominant score risk. With gross capped at 16%, a 2%
+ * equity drawdown already implies roughly a 12.5% adverse move in the
+ * underlying book — far beyond normal trend noise, and a sign the trend
+ * read is wrong, not merely early. Tripping this guard flattens the book
+ * and pauses re-entry for the rest of the UTC day; the next day starts
+ * flat and must re-earn exposure through the usual tranche ramp. It is a
+ * circuit breaker, not a stop-loss strategy: the EMA flatten should
+ * normally fire long before this is reached.
+ */
+export const MAX_DAILY_LOSS_FRAC = 0.02;
+
+/**
+ * True when equity has fallen at least MAX_DAILY_LOSS_FRAC below the
+ * day-start equity. Missing/non-positive inputs never trip the guard:
+ * a data gap must hold positions untouched, not force a flatten on a
+ * guess (the caller already refuses to trade on unreadable equity).
+ */
+export function dailyLossTripped(dayStartEquity, equity) {
+  if (!(dayStartEquity > 0) || !(equity > 0)) return false;
+  return equity <= dayStartEquity * (1 - MAX_DAILY_LOSS_FRAC);
+}
+
+/** Signed drawdown from day-start equity as a fraction (<= 0 when down). */
+export function dailyDrawdownFrac(dayStartEquity, equity) {
+  if (!(dayStartEquity > 0) || !(equity > 0)) return 0;
+  return equity / dayStartEquity - 1;
+}
