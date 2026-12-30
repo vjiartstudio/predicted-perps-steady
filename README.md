@@ -48,12 +48,20 @@ smoothness everywhere it can:
   `client_order_id = mf1.<commit8>.<n>`, `time_in_force: "gtc"`, and a
   counter seeded from the clock so restarts never reuse an id — 100% of
   accepted orders are tagged, above the 80% gate by construction.
+- **Max daily loss circuit breaker**: if equity falls 2% below its level
+  at the first cycle of a UTC day (the race scores UTC day splits), every
+  target is forced flat and buys pause for the rest of that day; the next
+  day re-earns exposure through the tranche ramp. With gross capped at
+  16%, a 2% equity drawdown implies roughly a 12.5% adverse underlying
+  move — the EMA flatten should normally fire long before this backstop.
 
 ## Repository layout
 
 - `main.ts` — sandbox entrypoint (Node 22, stdlib only). Validates
-  `PREDICTED.json` (handle, `mf1:` nonce, receipt, < 16384 bytes) and
-  copies it to `/output/PREDICTED.json`. Runs offline with
+  `PREDICTED.json` (lowercase-slug handle, `mf1:` nonce, receipt,
+  < 16384 bytes) and copies it to `/output/PREDICTED.json`, logging a
+  one-line structured summary. `--dry-run` / `--check` validates without
+  copying; unknown arguments fail loudly. Runs offline with
   `env_secrets: false`; never commit keys.
 - `PREDICTED.json` — bind-by-receipt file linking the fresh predicted.gg
   agent to this entry: handle, the resting BTC-USD limit buy at $1 carrying

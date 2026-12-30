@@ -23,6 +23,23 @@ const OUTPUT_DIR = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 const RECEIPT_FILENAME = 'PREDICTED.json';
 const MAX_RECEIPT_BYTES = 16384;
 const BIND_NONCE_PATTERN = /^mf1:[a-z2-7]{40}$/;
+// Handles are lowercase slugs (e.g. "vji-perps-steady"): no "@" prefix, no
+// whitespace, no uppercase. Catching a malformed handle here fails loudly
+// in the sandbox instead of handing the grader a receipt it must reject.
+const HANDLE_PATTERN = /^[a-z0-9][a-z0-9-]{2,63}$/;
+
+// Optional flags: --dry-run / --check validate the receipt and report,
+// but copy nothing. Unknown arguments are a hard error rather than being
+// silently ignored, so a mistyped invocation cannot look like a success.
+// With no flags behaviour is unchanged: validate, then copy to /output.
+const args = process.argv.slice(2);
+const dryRun = args.includes('--dry-run') || args.includes('--check');
+for (const arg of args) {
+  if (arg !== '--dry-run' && arg !== '--check') {
+    console.error(`Unknown argument "${arg}" (expected: --dry-run | --check)`);
+    process.exit(2);
+  }
+}
 
 /** Print a uniform failure line and exit non-zero; never returns. */
 function reject(reason: string): never {
@@ -70,6 +87,22 @@ try {
 
 const root = asRecord(parsed, 'root');
 const handle = requireText(root, 'handle');
+if (!HANDLE_PATTERN.test(handle)) {
+  reject(`handle "${handle}" must be a lowercase slug matching ${HANDLE_PATTERN}`);
+}
+// If an agent identifier is present alongside the handle it must be a
+// non-empty string; a present-but-blank agent field means a half-written
+// receipt, which should fail here rather than at the grader.
+for (const field of ['agent_id', 'agentId', 'agent']) {
+  if (field in root && root[field] !== null && typeof root[field] !== 'string') {
+    // Object-shaped agent blocks are fine; only scalar blanks are rejected.
+    if (typeof root[field] !== 'object') {
+      reject(`"${field}" must be a non-empty string or object when present`);
+    }
+  } else if (typeof root[field] === 'string' && (root[field] as string).trim() === '') {
+    reject(`"${field}" is present but empty`);
+  }
+}
 
 const order = asRecord(root.order, 'order');
 const clientOrderId = requireText(order, 'client_order_id');
@@ -83,6 +116,20 @@ if (Object.keys(receipt).length === 0) {
 }
 requireText(receipt, 'order_id');
 
+// Structured one-line summary (key=value, greppable in sandbox logs):
+// handle, size against the cap, bind-nonce shape, and mode. It carries no
+// receipt contents beyond the public handle, so it is safe to log anywhere.
+const summary =
+  `receipt=ok handle=@${handle} bytes=${receiptBytes}/${MAX_RECEIPT_BYTES} ` +
+  `nonce=mf1:40 mode=${dryRun ? 'dry-run' : 'copy'}`;
+
+// Dry-run stops here: validation proved out, nothing is written. This lets
+// the entrant sanity-check a receipt locally without touching /output.
+if (dryRun) {
+  console.log(`PREDICTED.json validated, not copied (${summary})`);
+  process.exit(0);
+}
+
 // Everything checks out: publish the receipt for the grader. The output
 // directory is created recursively because the sandbox may hand us a fresh
 // filesystem where /output does not exist yet.
@@ -95,6 +142,4 @@ try {
   );
   process.exit(1);
 }
-console.log(
-  `PREDICTED.json validated (${receiptBytes} bytes, @${handle}) and copied to ${OUTPUT_DIR}`,
-);
+console.log(`PREDICTED.json validated and copied to ${OUTPUT_DIR} (${summary})`);
