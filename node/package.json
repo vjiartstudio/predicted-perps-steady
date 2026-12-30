@@ -1,0 +1,1 @@
+{"description":"Long-or-flat EMA trend perpetuals paper bot for predicted-perps-week-01 (Node stdlib only)","engines":{"node":">=22"},"name":"predicted-perps-steady","private":true,"scripts":{"bind":"node bind.mjs","bot":"node bot.mjs","status":"node bot.mjs status","test":"node --test strategy.test.mjs"},"type":"module","version":"1.0.0"}
